@@ -47,8 +47,10 @@ fn init_sentry() -> Option<sentry::ClientInitGuard> {
     if dsn.is_empty() {
         return None;
     }
-    let mut options = sentry::ClientOptions::default();
-    options.release = sentry::release_name!();
+    let options = sentry::ClientOptions {
+        release: sentry::release_name!(),
+        ..Default::default()
+    };
     Some(sentry::init((dsn, options)))
 }
 
