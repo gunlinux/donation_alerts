@@ -21,7 +21,7 @@ FROM rust:1.96-alpine AS builder
 
 WORKDIR /build
 
-RUN apk add --no-cache gcc musl-dev
+RUN apk add --no-cache build-base cmake perl
 
 # Cache-friendly dependency layer: copy the manifests first and build against a
 # stub main, so the dependency tree compiles once and is reused as a Docker

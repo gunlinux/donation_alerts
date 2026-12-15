@@ -42,6 +42,7 @@ pub async fn listen(config: &mut Config) -> Result<()> {
     let mut publisher = publish::RabbitPublisher::new(dsn);
     if let Err(e) = publisher.preflight().await {
         eprintln!("could not connect to RabbitMQ: {e:#}; will retry on each donation");
+        sentry::integrations::anyhow::capture_anyhow(&e);
     }
 
     let user_id = config

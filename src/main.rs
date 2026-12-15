@@ -38,10 +38,39 @@ enum Command {
     Listen,
 }
 
+fn init_sentry() -> Option<sentry::ClientInitGuard> {
+    if std::env::var_os("SENTRY_DSN").is_none() {
+        let _ = dotenvy::from_filename(".env");
+    }
+    let dsn = std::env::var("SENTRY_DSN").ok()?;
+    let dsn = dsn.trim();
+    if dsn.is_empty() {
+        return None;
+    }
+    let mut options = sentry::ClientOptions::default();
+    options.release = sentry::release_name!();
+    Some(sentry::init((dsn, options)))
+}
+
+fn flush_sentry() {
+    if let Some(client) = sentry::Hub::current().client() {
+        client.flush(Some(std::time::Duration::from_secs(2)));
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
+    let _sentry = init_sentry();
     let cli = Cli::parse();
+    let result = run(cli).await;
+    if let Err(err) = &result {
+        sentry::integrations::anyhow::capture_anyhow(err);
+        flush_sentry();
+    }
+    result
+}
 
+async fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Login => {
             let config = config::Config::load()?;

@@ -43,6 +43,7 @@ pub async fn publish_with_retry<P: Publisher>(publisher: &mut P, body: &[u8]) {
         eprintln!("publish failed: {e:#}; retrying");
         if let Err(e) = publisher.publish(body).await {
             eprintln!("publish failed again: {e:#}; donation not published");
+            sentry::integrations::anyhow::capture_anyhow(&e);
         }
     }
 }
