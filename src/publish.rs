@@ -67,6 +67,10 @@ impl NatsPublisher {
         let client = async_nats::connect(&self.dsn)
             .await
             .context("connecting to NATS")?;
+        async_nats::jetstream::new(client.clone())
+            .get_stream(STREAM)
+            .await
+            .map_err(|e| anyhow::anyhow!("opening {STREAM} stream: {e}"))?;
         self.client = Some(client);
         Ok(())
     }
