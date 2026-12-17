@@ -51,14 +51,14 @@ if [ ! -f deploy/donation-alerts.service ]; then
 fi
 
 # --- 2. Guard the runtime secrets ---------------------------------------------
-# `listen` panics without RABBIT_MQ_DSN, which would leave the unit in a
+# `listen` panics without NATS_URL, which would leave the unit in a
 # restart loop; fail the deploy instead of shipping a broken service.
 if [ ! -f .env ]; then
-    echo "ERROR: $REPO_DIR/.env is missing (APP_ID, RABBIT_MQ_DSN, ...) — refusing to deploy." >&2
+    echo "ERROR: $REPO_DIR/.env is missing (APP_ID, NATS_URL, ...) — refusing to deploy." >&2
     exit 1
 fi
-if ! grep -qE '^ *RABBIT_MQ_DSN=.+' .env; then
-    echo "ERROR: RABBIT_MQ_DSN is unset in .env — refusing to deploy." >&2
+if ! grep -qE '^ *NATS_URL=.+' .env; then
+    echo "ERROR: NATS_URL is unset in .env — refusing to deploy." >&2
     exit 1
 fi
 # Note: do NOT strip quotes from .env here (gunlinux.ru does, for its legacy
