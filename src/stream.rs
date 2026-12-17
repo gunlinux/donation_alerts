@@ -38,10 +38,10 @@ impl std::error::Error for AuthFailure {}
 pub async fn listen(config: &mut Config) -> Result<()> {
     // Listening always publishes, so a missing broker address panics here,
     // before any gateway connection is attempted.
-    let dsn = config::require_dsn(config.rabbit_mq_dsn.clone());
-    let mut publisher = publish::RabbitPublisher::new(dsn);
+    let dsn = config::require_dsn(config.nats_url.clone());
+    let mut publisher = publish::NatsPublisher::new(dsn);
     if let Err(e) = publisher.preflight().await {
-        eprintln!("could not connect to RabbitMQ: {e:#}; will retry on each donation");
+        eprintln!("could not connect to NATS: {e:#}; will retry on each donation");
         sentry::integrations::anyhow::capture_anyhow(&e);
     }
 

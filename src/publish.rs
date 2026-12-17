@@ -1,30 +1,18 @@
-//! Publish consumed donations to RabbitMQ.
+//! Publish consumed donations to NATS JetStream.
 
-use anyhow::{bail, Context, Result};
-use lapin::options::{BasicPublishOptions, ConfirmSelectOptions, ExchangeDeclareOptions};
-use lapin::types::FieldTable;
-use lapin::{
-    BasicProperties, Channel, Confirmation, Connection, ConnectionProperties, ExchangeKind,
-    PublisherConfirm,
-};
+use anyhow::{Context, Result};
 use serde_json::Value;
 
-/// The durable fanout exchange consumed donations are published to.
-pub const EXCHANGE: &str = "donations";
+/// The durable stream consumed donations are published to.
+pub const STREAM: &str = "DONATIONS";
 
-/// Fanout ignores the routing key; keep it empty.
-pub const ROUTING_KEY: &str = "";
+/// The subject bound to the DONATIONS stream.
+pub const SUBJECT: &str = "donations.events";
 
 /// The message body for a donation: the raw gateway JSON, re-encoded without
 /// any field remapping so empty/null and unknown fields pass through unchanged.
 pub fn message_body(donation: &Value) -> serde_json::Result<Vec<u8>> {
     serde_json::to_vec(donation)
-}
-
-/// Properties marking a published message persistent (delivery mode 2), so it
-/// survives a broker restart.
-pub fn publish_properties() -> BasicProperties {
-    BasicProperties::default().with_delivery_mode(2)
 }
 
 /// A sink for donation message bodies.
@@ -48,22 +36,20 @@ pub async fn publish_with_retry<P: Publisher>(publisher: &mut P, body: &[u8]) {
     }
 }
 
-/// Publishes donations to a RabbitMQ fanout, (re)connecting on demand.
-pub struct RabbitPublisher {
+/// Publishes donations to JetStream, (re)connecting on demand.
+pub struct NatsPublisher {
     dsn: String,
-    connection: Option<Connection>,
-    channel: Option<Channel>,
+    client: Option<async_nats::Client>,
 }
 
-impl RabbitPublisher {
+impl NatsPublisher {
     /// Build a publisher for `dsn`. The broker is not contacted until the
-    /// first publish (or [`RabbitPublisher::preflight`]), so a broker outage
+    /// first publish (or [`NatsPublisher::preflight`]), so a broker outage
     /// at startup cannot tear down the donation stream.
     pub fn new(dsn: impl Into<String>) -> Self {
         Self {
             dsn: dsn.into(),
-            connection: None,
-            channel: None,
+            client: None,
         }
     }
 
@@ -73,71 +59,39 @@ impl RabbitPublisher {
         self.ensure_connected().await
     }
 
-    /// Open a connection and channel, declare the fanout, and enable publisher
-    /// confirms — unless a live channel already exists.
+    /// Open a connection unless one is already live.
     async fn ensure_connected(&mut self) -> Result<()> {
-        if self.channel.is_some() {
+        if self.client.is_some() {
             return Ok(());
         }
-        let properties = ConnectionProperties::default().enable_auto_recover();
-        let connection = Connection::connect(&self.dsn, properties)
+        let client = async_nats::connect(&self.dsn)
             .await
-            .context("connecting to RabbitMQ")?;
-        let channel = connection
-            .create_channel()
-            .await
-            .context("opening a RabbitMQ channel")?;
-        channel
-            .exchange_declare(
-                EXCHANGE.into(),
-                ExchangeKind::Fanout,
-                ExchangeDeclareOptions {
-                    durable: true,
-                    ..Default::default()
-                },
-                FieldTable::default(),
-            )
-            .await
-            .context("declaring the donations fanout")?;
-        channel
-            .confirm_select(ConfirmSelectOptions::default())
-            .await
-            .context("enabling publisher confirms")?;
-        self.connection = Some(connection);
-        self.channel = Some(channel);
+            .context("connecting to NATS")?;
+        self.client = Some(client);
         Ok(())
     }
 
-    /// Drop the connection and channel so the next publish reconnects.
+    /// Drop the connection so the next publish reconnects.
     fn disconnect(&mut self) {
-        self.channel = None;
-        self.connection = None;
+        self.client = None;
     }
 
     async fn try_publish(&mut self, body: &[u8]) -> Result<()> {
         self.ensure_connected().await?;
-        let channel = self.channel.as_ref().expect("channel exists after connect");
-        let confirm: PublisherConfirm = channel
-            .basic_publish(
-                EXCHANGE.into(),
-                ROUTING_KEY.into(),
-                BasicPublishOptions::default(),
-                body,
-                publish_properties(),
-            )
+        let client = self.client.as_ref().expect("client exists after connect");
+        client
+            .publish(SUBJECT, body.to_vec().into())
             .await
-            .context("publishing to RabbitMQ")?;
-        match confirm.await.context("awaiting the broker confirmation")? {
-            Confirmation::Ack(_) => Ok(()),
-            Confirmation::Nack(_) => bail!("the broker nacked the published donation"),
-            Confirmation::NotRequested => {
-                bail!("the broker did not confirm the published donation")
-            }
-        }
+            .map_err(|e| anyhow::anyhow!("publishing to NATS: {e}"))?;
+        client
+            .flush()
+            .await
+            .map_err(|e| anyhow::anyhow!("flushing NATS publish: {e}"))?;
+        Ok(())
     }
 }
 
-impl Publisher for RabbitPublisher {
+impl Publisher for NatsPublisher {
     async fn publish(&mut self, body: &[u8]) -> Result<()> {
         let result = self.try_publish(body).await;
         if result.is_err() {
@@ -154,14 +108,9 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn fanout_name_and_empty_routing_key() {
-        assert_eq!(EXCHANGE, "donations");
-        assert_eq!(ROUTING_KEY, "", "fanout ignores the routing key");
-    }
-
-    #[test]
-    fn published_messages_are_persistent() {
-        assert_eq!(publish_properties().delivery_mode(), &Some(2));
+    fn subject_and_stream_names() {
+        assert_eq!(SUBJECT, "donations.events");
+        assert_eq!(STREAM, "DONATIONS");
     }
 
     #[test]

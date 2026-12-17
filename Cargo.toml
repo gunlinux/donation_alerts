@@ -10,10 +10,10 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
+async-nats = "0.53.0"
 clap = { version = "4", features = ["derive"] }
 dotenvy = "0.15"
 futures-util = "0.3"
-lapin = { version = "4.12.1", default-features = false, features = ["default-runtime", "tokio", "rustls--ring", "rustls-webpki-roots-certs"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 sentry = { version = "0.40", default-features = false, features = ["anyhow", "backtrace", "contexts", "panic", "reqwest", "rustls"] }
 serde = { version = "1", features = ["derive"] }
