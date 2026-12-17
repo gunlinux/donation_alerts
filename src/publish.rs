@@ -1,6 +1,6 @@
 //! Publish consumed donations to NATS JetStream.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::Value;
 
 /// The durable stream consumed donations are published to.
