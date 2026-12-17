@@ -36,6 +36,19 @@ pub async fn publish_with_retry<P: Publisher>(publisher: &mut P, body: &[u8]) {
     }
 }
 
+fn nats_connect_options(dsn: &str) -> Result<(async_nats::ConnectOptions, async_nats::ServerAddr)> {
+    let addr: async_nats::ServerAddr = dsn
+        .parse()
+        .map_err(|e| anyhow::anyhow!("parse nats url: {e}"))?;
+    let options = match (addr.username(), addr.password()) {
+        (Some(user), Some(pass)) => {
+            async_nats::ConnectOptions::with_user_and_password(user.to_string(), pass.to_string())
+        }
+        _ => async_nats::ConnectOptions::default(),
+    };
+    Ok((options, addr))
+}
+
 /// Publishes donations to JetStream, (re)connecting on demand.
 pub struct NatsPublisher {
     dsn: String,
@@ -64,9 +77,11 @@ impl NatsPublisher {
         if self.client.is_some() {
             return Ok(());
         }
-        let client = async_nats::connect(&self.dsn)
+        let (options, addr) = nats_connect_options(&self.dsn)?;
+        let client = options
+            .connect(addr)
             .await
-            .context("connecting to NATS")?;
+            .map_err(|e| anyhow::anyhow!("connecting to NATS: {e}"))?;
         async_nats::jetstream::new(client.clone())
             .get_stream(STREAM)
             .await
@@ -115,6 +130,19 @@ mod tests {
     fn subject_and_stream_names() {
         assert_eq!(SUBJECT, "donations.events");
         assert_eq!(STREAM, "DONATIONS");
+    }
+
+    #[test]
+    fn extracts_credentials_from_nats_url() {
+        let (_, addr) = nats_connect_options("nats://app:secret@host:4222").unwrap();
+        assert_eq!(addr.username(), Some("app"));
+        assert_eq!(addr.password(), Some("secret"));
+    }
+
+    #[test]
+    fn accepts_nats_url_without_credentials() {
+        let (_, addr) = nats_connect_options("nats://host:4222").unwrap();
+        assert_eq!(addr.username(), None);
     }
 
     #[test]
